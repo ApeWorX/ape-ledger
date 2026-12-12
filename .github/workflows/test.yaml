@@ -92,6 +92,7 @@ jobs:
     # Not covered here: USB HID framing (Speculos is reached over TCP) and real firmware.
     speculos:
         runs-on: ubuntu-latest
+        timeout-minutes: 10
 
         env:
             APP_ETHEREUM_VERSION: "1.24.0"
@@ -145,7 +146,7 @@ jobs:
               exit 1
 
         - name: Run Speculos Tests
-          run: uv run ape test tests/test_speculos.py -m speculos -v -s --no-cov
+          run: uv run ape test tests/test_speculos.py -m speculos -v -s --no-cov --timeout 60
 
         - name: Speculos Logs
           if: always()

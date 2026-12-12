@@ -130,7 +130,12 @@ def approving(api: SpeculosApi):
     try:
         yield approver
     except BaseException:
-        _emit("\n".join(["--- approver log ---", *approver.log]))
+        try:
+            screen = api.screen()
+        except OSError as err:
+            screen = [f"<screen unavailable: {err}>"]
+
+        _emit("\n".join(["--- approver log ---", *approver.log, f"--- screen now: {screen}"]))
         raise
     finally:
         approver.stop_event.set()

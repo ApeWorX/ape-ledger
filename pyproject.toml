@@ -53,6 +53,7 @@ test = [
     "pytest-xdist",
     "pytest-cov",
     "pytest-mock",
+    "pytest-timeout",
     "hypothesis>=6.2.0,<7",
 ]
 lint = [
