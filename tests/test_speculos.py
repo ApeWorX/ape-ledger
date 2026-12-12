@@ -69,6 +69,12 @@ def _emit(text: str) -> None:
     sys.stderr.write(text + "\n")
 
 
+# "Blind signing ahead / To accept risk, press both buttons" warning page.
+RISK_LINE = re.compile(r"both buttons", re.IGNORECASE)
+# Idle / result screens: never press anything on those.
+IDLE_LINE = re.compile(r"(app is ready|signed)$", re.IGNORECASE)
+
+
 class SpeculosApi:
     def __init__(self, url: str = API_URL):
         self.url = url.rstrip("/")
@@ -110,8 +116,11 @@ class Approver(threading.Thread):
         while not self.stop_event.is_set():
             try:
                 screen = tuple(self.api.screen())
-                if screen and (screen != last or time.monotonic() - last_press > 3):
-                    approve = any(APPROVE_LINE.match(line) for line in screen)
+                idle = any(IDLE_LINE.search(line) for line in screen)
+                if screen and not idle and (screen != last or time.monotonic() - last_press > 3):
+                    approve = any(
+                        APPROVE_LINE.match(line) or RISK_LINE.search(line) for line in screen
+                    )
                     self.log.append(f"{'BOTH ' if approve else 'RIGHT'} <- {list(screen)}")
                     self.api.press("both" if approve else "right")
                     self.approved = self.approved or approve
@@ -125,6 +134,11 @@ class Approver(threading.Thread):
 
 @contextmanager
 def approving(api: SpeculosApi):
+    # Make sure the previous request is over and the device is back on its home screen.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and not any("app is ready" in ln for ln in api.screen()):
+        time.sleep(0.3)
+
     approver = Approver(api)
     approver.start()
     try:
