@@ -118,8 +118,12 @@ class Approver(threading.Thread):
                 screen = tuple(self.api.screen())
                 idle = any(IDLE_LINE.search(line) for line in screen)
                 if screen and not idle and (screen != last or time.monotonic() - last_press > 3):
-                    approve = any(
-                        APPROVE_LINE.match(line) or RISK_LINE.search(line) for line in screen
+                    # NOTE: Long titles wrap over several events ("Accept risk and ", "sign ...").
+                    joined = " ".join(" ".join(screen).split())
+                    approve = bool(
+                        APPROVE_LINE.match(joined)
+                        or RISK_LINE.search(joined)
+                        or any(APPROVE_LINE.match(line) for line in screen)
                     )
                     self.log.append(f"{'BOTH ' if approve else 'RIGHT'} <- {list(screen)}")
                     self.api.press("both" if approve else "right")
