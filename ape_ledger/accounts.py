@@ -6,13 +6,17 @@ from typing import Any
 import rich
 from ape.api import AccountAPI, AccountContainerAPI, TransactionAPI
 from ape.types import AddressType, MessageSignature, TransactionSignature
-from ape_ethereum.transactions import DynamicFeeTransaction, StaticFeeTransaction
+from ape_ethereum.transactions import (
+    AccessListTransaction,
+    DynamicFeeTransaction,
+    StaticFeeTransaction,
+)
 from eip712 import EIP712Message
 from eth_account.messages import SignableMessage, encode_defunct
 from eth_pydantic_types import HexBytes
 from eth_utils import is_0x_prefixed, to_bytes
-from ledgereth.exceptions import LedgerError
 
+from ape_ledger._eth_app import LedgerError
 from ape_ledger.client import LedgerDeviceClient, get_device
 from ape_ledger.exceptions import LedgerSigningError
 from ape_ledger.hdpath import HDAccountPath
@@ -183,6 +187,14 @@ class LedgerAccount(AccountAPI):
             "destination": _to_bytes(txn.receiver),
             "chain_id": txn.chain_id,
         }
+        if isinstance(txn, AccessListTransaction):
+            # NOTE: Checked first because it subclasses StaticFeeTransaction.
+            #   The Ledger Ethereum app only documents legacy, EIP-1559 and EIP-7702 support.
+            raise LedgerSigningError(
+                "EIP-2930 (type 1) access-list transactions are not supported by the "
+                "Ledger Ethereum app. Use a dynamic-fee (type 2) transaction instead."
+            )
+
         if isinstance(txn, StaticFeeTransaction):
             txn_dict["gas_price"] = txn.gas_price
 

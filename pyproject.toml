@@ -27,13 +27,14 @@ classifiers = [
 requires-python = ">=3.10"
 dependencies = [
     "eth-ape>=0.8.43,<0.9",
-    "ledgereth>=0.10.0,<0.11",
+    "ledgercomm[hid]>=1.2.1,<2",
     "hidapi>=0.15.0",
     "rich",
     "ethpm-types",  # Use same version as eth-ape
     "eip712>=0.3",
-    "eth-account",
-    "eth-utils",
+    "eth-account>=0.11.3,<0.15",
+    "eth-utils>=2.1.0,<7",
+    "rlp>=4,<6",
 ]
 dynamic = ["version"]
 
@@ -52,6 +53,7 @@ test = [
     "pytest-xdist",
     "pytest-cov",
     "pytest-mock",
+    "pytest-timeout",
     "hypothesis>=6.2.0,<7",
 ]
 lint = [
@@ -142,7 +144,10 @@ addopts = """
 """
 python_files = "test_*.py"
 testpaths = "tests"
-markers = "fuzzing: Run Hypothesis fuzz test suite"
+markers = [
+    "fuzzing: Run Hypothesis fuzz test suite",
+    "speculos: End-to-end tests against the Speculos emulator (requires APE_LEDGER_SPECULOS)",
+]
 
 [tool.mdformat]
 number = true

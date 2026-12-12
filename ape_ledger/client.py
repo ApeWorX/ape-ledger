@@ -1,16 +1,13 @@
 import atexit
 import contextlib
-from typing import TYPE_CHECKING
+import os
+from typing import TYPE_CHECKING, Any
 
-import hid  # type: ignore
+import hid  # type: ignore[import-not-found]
 from ape.logging import LogLevel, logger
-from ledgerblue.comm import HIDDongleHIDAPI, getDongle  # type: ignore
-from ledgerblue.commException import CommException  # type: ignore
-from ledgereth.accounts import get_account_by_path
-from ledgereth.exceptions import LedgerError
-from ledgereth.messages import sign_message, sign_typed_data_draft
-from ledgereth.transactions import SignedType2Transaction, create_transaction
+from ledgercomm import Transport  # type: ignore[import-untyped]
 
+from ape_ledger._eth_app import EthereumApp, LedgerError
 from ape_ledger.exceptions import LedgerAccountException
 
 if TYPE_CHECKING:
@@ -18,6 +15,10 @@ if TYPE_CHECKING:
 
 
 LEDGER_VENDOR_ID = 0x2C97
+
+# Set to "host:port" (e.g. "127.0.0.1:9999") to talk to a Speculos emulator over TCP
+# instead of a USB (HID) device. Intended for development and testing only.
+SPECULOS_ENV_VAR = "APE_LEDGER_SPECULOS"
 
 
 class DeviceFactory:
@@ -54,72 +55,73 @@ def _open_failed_message() -> str:
     )
 
 
-_dongle_cache: HIDDongleHIDAPI | None = None
+_transport_cache: Any | None = None
 
 
-def _close_cached_dongle() -> None:
-    global _dongle_cache
-    if _dongle_cache is not None:
+def _close_cached_transport() -> None:
+    global _transport_cache
+    if _transport_cache is not None:
         logger.info("Closing device.")
         with contextlib.suppress(Exception):
-            _dongle_cache.close()
-        _dongle_cache = None
+            _transport_cache.close()
+        _transport_cache = None
 
 
-def get_dongle(debug: bool = False) -> HIDDongleHIDAPI:
+def _open_transport(debug: bool = False) -> Any:
+    if speculos := os.environ.get(SPECULOS_ENV_VAR):
+        host, _, port = speculos.rpartition(":")
+        return Transport(
+            interface="tcp", server=host or "127.0.0.1", port=int(port or 9999), debug=debug
+        )
+
+    return Transport(interface="hid", debug=debug)
+
+
+def get_transport(debug: bool = False) -> Any:
     # The HID handle must be shared across all LedgerDeviceClient instances:
     # hidapi only allows one open handle per device, so opening a second
-    # dongle while the first is still alive raises "open failed".
-    global _dongle_cache
-    if _dongle_cache is not None:
-        return _dongle_cache
+    # transport while the first is still alive raises "open failed".
+    global _transport_cache
+    if _transport_cache is not None:
+        return _transport_cache
 
     try:
-        _dongle_cache = getDongle(debug=debug)
-    except (OSError, RuntimeError) as err:
-        raise LedgerAccountException(_open_failed_message()) from err
-    except CommException as err:
-        # ledgerblue raises CommException("No dongle found") when enumeration
-        # finds nothing — surface the same actionable message.
-        if "no dongle" in (err.message or "").lower():
-            raise LedgerAccountException(_open_failed_message()) from err
-        raise LedgerAccountException(f"Failed to communicate with Ledger: {err.message}") from err
+        _transport_cache = _open_transport(debug=debug)
     except LedgerError as err:
         raise LedgerAccountException(f"Failed to communicate with Ledger: {err}") from err
+    except Exception as err:
+        if speculos := os.environ.get(SPECULOS_ENV_VAR):
+            raise LedgerAccountException(
+                f"Could not connect to Speculos at '{speculos}' ({SPECULOS_ENV_VAR})."
+            ) from err
 
-    atexit.register(_close_cached_dongle)
-    return _dongle_cache
+        # ledgercomm raises CannotFindDeviceError (no device), HIDAPINotInstalledError,
+        # OSError (device busy / permissions) or ConnectionError (Speculos not running).
+        raise LedgerAccountException(_open_failed_message()) from err
+
+    atexit.register(_close_cached_transport)
+    return _transport_cache
 
 
 class LedgerDeviceClient:
     def __init__(self, account: "HDAccountPath"):
-        self._account = account.path.lstrip("m/")
+        self._account = account.path
 
     @property
-    def dongle(self) -> HIDDongleHIDAPI:
-        return get_dongle(debug=logger.level <= LogLevel.DEBUG)
+    def app(self) -> EthereumApp:
+        return EthereumApp(get_transport(debug=logger.level <= LogLevel.DEBUG))
 
     def get_address(self) -> str:
-        return get_account_by_path(self._account, dongle=self.dongle).address
+        return self.app.get_address(self._account)
 
     def sign_message(self, text: bytes) -> tuple[int, int, int]:
-        signed_msg = sign_message(text, sender_path=self._account, dongle=self.dongle)
-        return signed_msg.v, signed_msg.r, signed_msg.s
+        return self.app.sign_personal_message(self._account, text)
 
     def sign_typed_data(self, domain_hash: bytes, message_hash: bytes) -> tuple[int, int, int]:
-        signed_msg = sign_typed_data_draft(
-            domain_hash, message_hash, sender_path=self._account, dongle=self.dongle
-        )
-        return signed_msg.v, signed_msg.r, signed_msg.s
+        return self.app.sign_typed_data_hashed(self._account, domain_hash, message_hash)
 
     def sign_transaction(self, txn: dict) -> tuple[int, int, int]:
-        kwargs = {**txn, "sender_path": self._account, "dongle": self.dongle}
-        signed_tx = create_transaction(**kwargs)
-        return (
-            (signed_tx.y_parity, signed_tx.sender_r, signed_tx.sender_s)
-            if isinstance(signed_tx, SignedType2Transaction)
-            else (signed_tx.v, signed_tx.r, signed_tx.s)
-        )
+        return self.app.sign_transaction(self._account, **txn)
 
 
 _device_factory = DeviceFactory()
