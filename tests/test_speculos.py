@@ -157,23 +157,64 @@ def _click(api: SpeculosApi, button: str, log: list[str]) -> None:
 
 
 def _enable_blind_signing(api: SpeculosApi, app: EthereumApp) -> None:
-    """Toggle "Blind signing" in the Nano settings menu (same click path as ragger's)."""
+    """
+    Toggle "Blind signing" in the Nano settings menu.
+
+    The navigation follows the screen text instead of fixed click counts, and never confirms
+    anything on the "Quit app" screen.
+    """
     flags, _ = app.get_configuration()
     if flags & 0x01:
         return
 
     log: list[str] = []
-    # Home -> Settings, then the first setting is "Blind signing".
-    for button in ("right", "both", "both"):
+
+    def lines() -> list[str]:
+        return api.screen()
+
+    def click(button: str) -> list[str]:
+        if button == "both" and any("Quit" in line for line in lines()):
+            raise AssertionError("Refusing to confirm on the Quit screen:\n" + "\n".join(log))
+
         _click(api, button, log)
+        return lines()
 
-    # Walk past the remaining settings and leave through "Back".
-    for _ in range(6):
-        _click(api, "right", log)
+    try:
+        # Home -> "App settings" -> first settings page.
+        for _ in range(8):
+            if any(line == "App settings" for line in lines()):
+                break
 
-    _click(api, "both", log)
+            click("right")
+        else:
+            raise AssertionError("Never reached the settings entry.")
+
+        click("both")
+
+        # Walk the settings pages until "Blind signing" shows up, then toggle it.
+        for _ in range(12):
+            screen = lines()
+            if any("blind signing" in line.lower() for line in screen):
+                click("both")
+                break
+
+            click("right")
+        else:
+            raise AssertionError("Never reached the blind signing setting.")
+
+        # Leave through "Back" (or the equivalent exit entry).
+        for _ in range(12):
+            screen = lines()
+            if any(line in ("Back", "Exit") for line in screen):
+                click("both")
+                break
+
+            click("right")
+
+    finally:
+        _emit("\n".join(["--- settings navigation ---", *log]))
+
     flags, _ = app.get_configuration()
-    _emit("\n".join(["--- settings navigation ---", *log]))
     assert flags & 0x01, "Could not enable blind signing:\n" + "\n".join(log)
 
 
