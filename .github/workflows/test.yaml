@@ -72,7 +72,86 @@ jobs:
           run: uv sync --group test
 
         - name: Run Tests
-          run: uv run ape test -m "not fuzzing" -s --cov=ape_ledger -n auto
+          run: uv run ape test -m "not fuzzing and not speculos" -s --cov=ape_ledger -n auto
+
+    # End-to-end tests: ape-ledger -> ledgercomm (TCP) -> Speculos emulator running the real,
+    # unmodified Ledger Ethereum app. Everything is pinned so runs are reproducible:
+    #
+    #   * App: the official prebuilt ELF attached to the LedgerHQ/app-ethereum GitHub release
+    #     1.24.0 (tag commit 936b61b), built for Nano X. The download is verified against a
+    #     pinned SHA-256 (the same value GitHub shows as the release asset digest). To upgrade,
+    #     bump the version and checksum together; the digests are listed by
+    #     gh api repos/LedgerHQ/app-ethereum/releases/tags/<version> --jq '.assets[]|[.name,.digest]'
+    #   * Emulator: ghcr.io/ledgerhq/speculos pinned by image digest (what "latest" pointed at on
+    #     2026-12-12), so a new Speculos release can not change behavior underneath us.
+    #   * Seed: Speculos' built-in default seed, which app-ethereum's own tests also use, passed
+    #     explicitly so it can not change. m/44'/60'/0'/0/0 is
+    #     0xDad77910DbDFdE764fC21FCD4E74D71bBACA6D8D.
+    #
+    # tests/test_speculos.py presses the emulated device's buttons through Speculos' REST API.
+    # Not covered here: USB HID framing (Speculos is reached over TCP) and real firmware.
+    speculos:
+        runs-on: ubuntu-latest
+
+        env:
+            APP_ETHEREUM_VERSION: "1.24.0"
+            APP_ETHEREUM_MODEL: nanox
+            APP_ETHEREUM_ELF_SHA256: 484f6621fe569cf7cd0edacb352a8f0dac36f164f8b167b6db61e00782340e49
+            SPECULOS_IMAGE: ghcr.io/ledgerhq/speculos@sha256:56c7ec84c903147dac28e68706d3241218a3d9beb9562dd4a8c02947b2a24f47
+            SPECULOS_SEED: >-
+                glory promote mansion idle axis finger extra february uncover one trip
+                resource lawn turtle enact monster seven myth punch hobby comfort wild raise skin
+            SPECULOS_APP_VERSION: "1.24.0"
+            APE_LEDGER_SPECULOS: "127.0.0.1:9999"
+            APE_LEDGER_SPECULOS_API: "http://127.0.0.1:5000"
+
+        steps:
+        - uses: actions/checkout@v6
+          with:
+            fetch-depth: 0
+
+        - name: Install uv
+          uses: astral-sh/setup-uv@v7
+          with:
+              python-version: "3.12"
+
+        - name: Install Dependencies
+          run: uv sync --group test
+
+        - name: Download Ethereum app
+          run: |
+              mkdir -p speculos-apps
+              curl -fsSL -o speculos-apps/app.elf \
+                "https://github.com/LedgerHQ/app-ethereum/releases/download/${APP_ETHEREUM_VERSION}/app-${APP_ETHEREUM_VERSION}-${APP_ETHEREUM_MODEL}.elf"
+              echo "${APP_ETHEREUM_ELF_SHA256}  speculos-apps/app.elf" | sha256sum --check
+
+        - name: Start Speculos
+          run: |
+              docker run -d --name speculos --network host \
+                -v "$PWD/speculos-apps:/speculos/apps:ro" \
+                "$SPECULOS_IMAGE" \
+                --model "$APP_ETHEREUM_MODEL" --display headless --seed "$SPECULOS_SEED" \
+                --apdu-port 9999 --api-port 5000 apps/app.elf
+              for i in $(seq 1 60); do
+                if curl -fsS "$APE_LEDGER_SPECULOS_API/events?currentscreenonly=true" > /dev/null 2>&1 \
+                    && (echo > /dev/tcp/127.0.0.1/9999) 2> /dev/null; then
+                  echo "Speculos is up"
+                  exit 0
+                fi
+                sleep 1
+              done
+              docker logs speculos
+              echo "Speculos did not start" >&2
+              exit 1
+
+        - name: Run Speculos Tests
+          run: uv run ape test tests/test_speculos.py -m speculos -v -s --no-cov
+
+        - name: Speculos Logs
+          if: always()
+          run: |
+              docker logs speculos || true
+              curl -fsS "$APE_LEDGER_SPECULOS_API/events?currentscreenonly=true" || true
 
 # NOTE: uncomment this block after you've marked tests with @pytest.mark.fuzzing
 #    fuzzing:
