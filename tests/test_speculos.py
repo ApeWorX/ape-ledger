@@ -135,7 +135,24 @@ def approving(api: SpeculosApi):
         except OSError as err:
             screen = [f"<screen unavailable: {err}>"]
 
-        _emit("\n".join(["--- approver log ---", *approver.log, f"--- screen now: {screen}"]))
+        try:
+            history = [
+                (e.get("text"), e.get("x"), e.get("y"))
+                for e in api.call("GET", "/events").get("events", [])[-40:]
+            ]
+        except OSError:
+            history = []
+
+        _emit(
+            "\n".join(
+                [
+                    "--- approver log ---",
+                    *approver.log,
+                    f"--- screen now: {screen}",
+                    f"--- last events: {history}",
+                ]
+            )
+        )
         raise
     finally:
         approver.stop_event.set()
