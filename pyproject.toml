@@ -55,6 +55,7 @@ test = [
     "pytest-mock",
     "pytest-timeout",
     "hypothesis>=6.2.0,<7",
+    "requests",  # Drives the Speculos emulator API in `tests/emulator`
 ]
 lint = [
     "mypy>=1.15.0,<2",

@@ -1,5 +1,7 @@
 import json
+import os
 from collections.abc import Iterator
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +22,11 @@ from eth_pydantic_types import HexBytes
 from eth_utils import is_0x_prefixed, to_bytes
 
 from ape_ledger._eth_app import LedgerCancel
-from ape_ledger.client import LedgerDeviceClient, get_device
+from ape_ledger.client import SPECULOS_ENV_VAR, LedgerDeviceClient, get_device
 from ape_ledger.exceptions import LedgerSigningError
-from ape_ledger.hdpath import HDAccountPath
+from ape_ledger.hdpath import HDAccountPath, HDBasePath
+
+EMULATOR_ACCOUNT_COUNT = 10
 
 # Only legacy and EIP-1559 transactions are encoded for the device.
 SUPPORTED_TX_TYPES = (TransactionType.STATIC.value, TransactionType.DYNAMIC.value)
@@ -68,6 +72,10 @@ class AccountContainer(AccountContainerAPI):
         for account_file in self._account_files:
             yield LedgerAccount(container=self, account_file_path=account_file)
 
+        if os.environ.get(SPECULOS_ENV_VAR):
+            for account_id in range(EMULATOR_ACCOUNT_COUNT):
+                yield EmulatorAccount(container=self, account_id=account_id)
+
     def __setitem__(self, address: AddressType, account: AccountAPI):
         raise NotImplementedError()
 
@@ -80,11 +88,11 @@ class AccountContainer(AccountContainerAPI):
 
     @property
     def aliases(self) -> Iterator[str]:
-        for p in self._account_files:
-            yield p.stem
+        for account in self.accounts:
+            yield account.alias
 
     def __len__(self) -> int:
-        return len([*self._account_files])
+        return len([*self.accounts])
 
     def save_account(self, alias: str, address: str, hd_path: str):
         """
@@ -247,3 +255,21 @@ class LedgerAccount(AccountAPI):
             s=HexBytes(s),
         )
         return txn
+
+
+class EmulatorAccount(LedgerAccount):
+    account_file_path: Path | None = None  # type: ignore[assignment]
+    account_id: int
+
+    @property
+    def alias(self) -> str:
+        return f"emulator-{self.account_id}"
+
+    @property
+    def hdpath(self) -> HDAccountPath:
+        return HDBasePath().get_account_path(self.account_id)
+
+    @cached_property
+    def address(self) -> AddressType:
+        ecosystem = self.network_manager.get_ecosystem("ethereum")
+        return ecosystem.decode_address(self._client.get_address())

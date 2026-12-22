@@ -148,6 +148,9 @@ jobs:
         - name: Run Speculos Tests
           run: uv run ape test tests/test_speculos.py -m speculos -v -s --no-cov --timeout 60
 
+        - name: Run Emulator Account Tests
+          run: uv run ape test tests/emulator -v -s -n 0 --no-cov --timeout 60
+
         - name: Speculos Logs
           if: always()
           run: |
