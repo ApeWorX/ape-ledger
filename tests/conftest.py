@@ -12,6 +12,8 @@ from eth_account.messages import encode_defunct
 from eth_pydantic_types import HexBytes, abi
 from pydantic import BaseModel
 
+from ape_ledger.client import SPECULOS_ENV_VAR
+
 TEST_ALIAS = "TestAlias"
 TEST_HD_PATH = "m/44'/60'/{x}'/0/0"
 
@@ -156,8 +158,6 @@ def device_factory(mocker, mock_device):
 
 @pytest.fixture
 def emulator_address(mocker):
-    from ape_ledger.client import SPECULOS_ENV_VAR
-
     emulator_address = "127.0.0.1:9999"
     mocker.patch.dict(os.environ, {SPECULOS_ENV_VAR: emulator_address})
     return emulator_address
