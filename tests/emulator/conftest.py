@@ -120,35 +120,67 @@ class DeviceDriver(threading.Thread):
         self.reject = reject
         self.stop_event = threading.Event()
         self.log: list[str] = []
-        self.seen: set[str] = set()  # Screens shown since the driver started.
+        # Screens shown since the last clear, as (text, x, y). Speculos lists a new screen's
+        # texts before it removes the previous screen's, so screens are told apart by position.
+        self.seen: list[tuple[str, int, int]] = []
 
     def clear_screens(self):
         """Forget earlier screens, e.g. the approval that funded the account."""
         requests.delete(f"{self.speculos_api_url}/events", timeout=5).raise_for_status()
-        self.seen.clear()
+        self.seen = []
 
     def record_screens(self):
         """Remember every screen shown so far; polling can miss screens shown only briefly."""
         response = requests.get(f"{self.speculos_api_url}/events", timeout=5)
         response.raise_for_status()
-        self.seen.update(event["text"].strip().lower() for event in response.json()["events"])
+        events = [(e["text"].strip().lower(), e["x"], e["y"]) for e in response.json()["events"]]
+        # Events are only appended or cleared, so anything past what was seen is new.
+        if events[: len(self.seen)] == self.seen:
+            self.seen.extend(events[len(self.seen) :])
+        else:
+            self.seen = events
+
+    def screens(self) -> list[str]:
+        """The recorded screens, each as its texts joined in display order."""
+        screens: list[list[tuple[int, int, str]]] = [[]]
+        positions: set[tuple[int, int]] = set()
+        for text, x, y in self.seen:
+            if (x, y) in positions:
+                screens.append([])
+                positions = set()
+
+            screens[-1].append((y, x, text))
+            positions.add((x, y))
+
+        return [" ".join(t for _, _, t in sorted(screen)) for screen in screens]
+
+    def wait_for_result(self) -> list[str]:
+        deadline = time.monotonic() + 5
+        while True:
+            self.record_screens()
+            screens = self.screens()
+            if any(s.endswith(("signed", "rejected")) for s in screens):
+                return screens
+            if time.monotonic() > deadline:
+                return screens
+
+            time.sleep(SCREEN_POLL_SECONDS)
 
     @property
     def approved(self) -> bool:
-        # The review ends on "Sign ..." / "Accept ...", and only an approval leads to "... signed".
-        self.record_screens()
-        return any(REJECT_LINE.match(screen) for screen in self.seen) is False and any(
-            screen.endswith("signed") for screen in self.seen
-        )
+        """Whether the device approved, i.e. showed a "... signed" screen without rejecting."""
+        screens = self.wait_for_result()
+        rejected = any(REJECT_LINE.match(s) for s in screens)
+        return not rejected and any(s.endswith("signed") for s in screens)
 
     @property
     def rejected(self) -> bool:
-        self.record_screens()
-        return any(screen.endswith("rejected") for screen in self.seen)
+        return any(s.endswith("rejected") for s in self.wait_for_result())
 
     def run(self):
         while not self.stop_event.is_set():
             try:
+                self.record_screens()
                 screen = self.read_screen()
                 if self.reject and any(REJECT_LINE.match(p.strip()) for p in screen.split("|")):
                     self.log.append(f"BOTH  <- {screen}")
