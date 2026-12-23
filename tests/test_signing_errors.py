@@ -10,7 +10,6 @@ from ape_ethereum.transactions import (
 from ape_ledger._eth_app import LedgerCancel, LedgerInvalid, LedgerLocked
 from ape_ledger.accounts import LedgerAccount
 from ape_ledger.exceptions import LedgerSigningError
-from tests.test_accounts import TEST_TYPED_MESSAGE as TEST_TYPED
 
 RECEIVER = "0x" + "33" * 20
 
@@ -62,17 +61,17 @@ def test_supported_transaction_types_are_signed(account, mock_device, txn):
 
 
 @pytest.mark.parametrize("method", ["sign_message", "sign_typed_data"])
-def test_sign_message_returns_none_when_cancelled(account, mock_device, method):
+def test_sign_message_returns_none_when_cancelled(account, mock_device, typed_message, method):
     getattr(mock_device, method).side_effect = LedgerCancel(status=0x6985)
-    msg = "hello" if method == "sign_message" else TEST_TYPED
+    msg = "hello" if method == "sign_message" else typed_message
     assert account.sign_message(msg) is None
 
 
 @pytest.mark.parametrize("method", ["sign_message", "sign_typed_data"])
 @pytest.mark.parametrize("error", [LedgerLocked(status=0x6B0C), LedgerInvalid(status=0x6A80)])
-def test_sign_message_propagates_device_errors(account, mock_device, method, error):
+def test_sign_message_propagates_device_errors(account, mock_device, typed_message, method, error):
     getattr(mock_device, method).side_effect = error
-    msg = "hello" if method == "sign_message" else TEST_TYPED
+    msg = "hello" if method == "sign_message" else typed_message
     with pytest.raises(type(error)):
         account.sign_message(msg)
 
