@@ -72,7 +72,7 @@ jobs:
           run: uv sync --group test
 
         - name: Run Tests
-          run: uv run ape test -m "not fuzzing and not speculos" -s --cov=ape_ledger -n auto
+          run: uv run ape test -m "not fuzzing" -s --cov=ape_ledger -n auto
 
     # End-to-end tests against Speculos running the released Ledger Ethereum app.
     # `ape ledger start-emulator` downloads the pinned app, verifies it and starts Speculos.
@@ -100,7 +100,7 @@ jobs:
           run: uv run ape ledger start-emulator
 
         - name: Run Emulator Tests
-          run: uv run ape test tests/emulator tests/test_speculos.py -v -s -n 0 --no-cov --timeout 60
+          run: uv run ape test tests/emulator -v -s -n 0 --no-cov --timeout 60
 
         - name: Emulator Logs
           if: failure()

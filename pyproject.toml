@@ -147,7 +147,6 @@ python_files = "test_*.py"
 testpaths = "tests"
 markers = [
     "fuzzing: Run Hypothesis fuzz test suite",
-    "speculos: End-to-end tests against the Speculos emulator (requires APE_LEDGER_SPECULOS)",
 ]
 
 [tool.mdformat]

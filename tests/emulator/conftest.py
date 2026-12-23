@@ -1,4 +1,6 @@
 import os
+import re
+import sys
 import threading
 import time
 
@@ -6,9 +8,26 @@ import pytest
 import requests
 from ape import accounts
 
+from ape_ledger import client as ledger_client
+from ape_ledger._eth_app import EthereumApp
+
+# Speculos' built-in default seed, which `start-emulator` uses unless `--seed` is given.
+SPECULOS_SEED = (
+    "glory promote mansion idle axis finger extra february uncover one trip resource lawn "
+    "turtle enact monster seven myth punch hobby comfort wild raise skin"
+)
+EXPECTED_APP_VERSION = "1.24.0"
+
 IDLE_SCREENS = ("app is ready", "app settings", "app info", "quit app", "signed")
 APPROVAL_SCREENS = ("sign", "accept", "approve", "blind signing ahead")
+REJECT_LINE = re.compile(r"^reject( (transaction|message|operation))?$")
 SCREEN_POLL_SECONDS = 0.3
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    setattr(item, f"rep_{call.when}", outcome.get_result())
 
 
 @pytest.fixture(scope="session")
@@ -29,8 +48,12 @@ def read_screen(speculos_api_url):
 
 
 @pytest.fixture(scope="session")
-def press_button(speculos_api_url):
+def press_button(speculos_api_url, read_screen):
     def fn(button: str):
+        # Never confirm on the "Quit app" screen, which would close the Ethereum app.
+        if button == "both" and "quit app" in read_screen():
+            raise AssertionError("Refusing to confirm on the Quit app screen.")
+
         response = requests.post(
             f"{speculos_api_url}/button/{button}",
             json={"action": "press-and-release"},
@@ -68,8 +91,13 @@ def navigate_home(press_button, press_until):
     return fn
 
 
+@pytest.fixture(scope="session")
+def eth_app():
+    return EthereumApp(ledger_client.get_transport())
+
+
 @pytest.fixture(scope="session", autouse=True)
-def enable_blind_signing(press_button, press_until, navigate_home):
+def enable_blind_signing(press_button, press_until, navigate_home, eth_app):
     navigate_home()
     press_until("right", "app settings")
     press_button("both")
@@ -77,29 +105,95 @@ def enable_blind_signing(press_button, press_until, navigate_home):
         press_button("both")
 
     navigate_home()
+    flags, _ = eth_app.get_configuration()
+    assert flags & 0x01, "Could not enable blind signing."
+
+
+class DeviceDriver(threading.Thread):
+    """Presses through review screens to approve (or reject) the pending request."""
+
+    def __init__(self, read_screen, press_button, reject: bool = False):
+        super().__init__(daemon=True)
+        self.read_screen = read_screen
+        self.press_button = press_button
+        self.reject = reject
+        self.stop_event = threading.Event()
+        self.approved = False
+        self.rejected = False
+        self.log: list[str] = []
+
+    def run(self):
+        while not self.stop_event.is_set():
+            try:
+                screen = self.read_screen()
+                if self.reject and any(REJECT_LINE.match(p.strip()) for p in screen.split("|")):
+                    self.log.append(f"BOTH  <- {screen}")
+                    self.press_button("both")
+                    self.rejected = True
+                elif screen.startswith(APPROVAL_SCREENS):
+                    if self.reject:
+                        self.press_button("right")
+                    else:
+                        self.log.append(f"BOTH  <- {screen}")
+                        self.press_button("both")
+                        self.approved = True
+                elif screen.startswith("reject"):
+                    if self.reject:
+                        self.log.append(f"BOTH  <- {screen}")
+                        self.press_button("both")
+                        self.rejected = True
+                    else:
+                        self.press_button("left")
+                elif not any(idle_screen in screen for idle_screen in IDLE_SCREENS):
+                    self.log.append(f"RIGHT <- {screen}")
+                    self.press_button("right")
+                else:
+                    time.sleep(SCREEN_POLL_SECONDS)
+
+            except (requests.RequestException, AssertionError) as err:
+                self.log.append(f"error: {err}")
+                time.sleep(SCREEN_POLL_SECONDS)
 
 
 @pytest.fixture
 def approve_on_device(read_screen, press_button):
-    stop_event = threading.Event()
-
-    def approve_prompts():
-        while not stop_event.is_set():
-            screen = read_screen()
-            if screen.startswith(APPROVAL_SCREENS):
-                press_button("both")
-            elif screen.startswith("reject"):
-                press_button("left")
-            elif not any(idle_screen in screen for idle_screen in IDLE_SCREENS):
-                press_button("right")
-            else:
-                time.sleep(SCREEN_POLL_SECONDS)
-
-    approver = threading.Thread(target=approve_prompts, daemon=True)
+    approver = DeviceDriver(read_screen, press_button)
     approver.start()
-    yield
-    stop_event.set()
+    yield approver
+    approver.stop_event.set()
     approver.join()
+
+
+@pytest.fixture
+def reject_on_device(read_screen, press_button):
+    rejecter = DeviceDriver(read_screen, press_button, reject=True)
+    rejecter.start()
+    yield rejecter
+    rejecter.stop_event.set()
+    rejecter.join()
+
+
+@pytest.fixture(autouse=True)
+def dump_screen_on_failure(request, speculos_api_url):
+    yield
+    report = getattr(request.node, "rep_call", None)
+    if report is None or not report.failed or not os.environ.get("APE_LEDGER_SPECULOS"):
+        return
+
+    try:
+        current = requests.get(
+            f"{speculos_api_url}/events", params={"currentscreenonly": "true"}, timeout=5
+        ).json()["events"]
+        history = requests.get(f"{speculos_api_url}/events", timeout=5).json()["events"][-40:]
+    except (requests.RequestException, ValueError, KeyError) as err:
+        current, history = [{"text": f"<screen unavailable: {err}>"}], []
+
+    lines = [
+        "--- screen now: " + " | ".join(e["text"] for e in current),
+        "--- screen history ---",
+        *(str(event.get("text")) for event in history),
+    ]
+    sys.stderr.write("\n".join(lines) + "\n")
 
 
 @pytest.fixture
