@@ -9,17 +9,43 @@ from ape.types import AddressType, MessageSignature, TransactionSignature
 from ape_ethereum.transactions import (
     AccessListTransaction,
     DynamicFeeTransaction,
+    SetCodeTransaction,
+    SharedBlobTransaction,
     StaticFeeTransaction,
+    TransactionType,
 )
 from eip712 import EIP712Message
 from eth_account.messages import SignableMessage, encode_defunct
 from eth_pydantic_types import HexBytes
 from eth_utils import is_0x_prefixed, to_bytes
 
-from ape_ledger._eth_app import LedgerError
+from ape_ledger._eth_app import LedgerCancel
 from ape_ledger.client import LedgerDeviceClient, get_device
 from ape_ledger.exceptions import LedgerSigningError
 from ape_ledger.hdpath import HDAccountPath
+
+# Only legacy and EIP-1559 transactions are encoded for the device.
+SUPPORTED_TX_TYPES = (TransactionType.STATIC.value, TransactionType.DYNAMIC.value)
+_TX_TYPE_NAMES = {
+    TransactionType.ACCESS_LIST.value: "EIP-2930 access-list",
+    TransactionType.SHARED_BLOB.value: "EIP-4844 blob",
+    TransactionType.SET_CODE.value: "EIP-7702 set-code",
+}
+
+
+def _transaction_type(txn: TransactionAPI) -> int:
+    # NOTE: `type` defaults to the parent class value (0 or 2) unless the transaction was
+    #   built through the ecosystem, so fall back to the concrete subclass.
+    tx_type = int(txn.type)
+    if tx_type in (TransactionType.STATIC.value, TransactionType.DYNAMIC.value):
+        if isinstance(txn, AccessListTransaction):
+            return TransactionType.ACCESS_LIST.value
+        if isinstance(txn, SetCodeTransaction):
+            return TransactionType.SET_CODE.value
+        if isinstance(txn, SharedBlobTransaction):
+            return TransactionType.SHARED_BLOB.value
+
+    return tx_type
 
 
 def _to_bytes(val) -> bytes:
@@ -163,14 +189,18 @@ class LedgerAccount(AccountAPI):
             try:
                 signed_msg = self._client.sign_typed_data(header, body)
 
-            except LedgerError:
+            except LedgerCancel:
+                # NOTE: Only a rejection on the device means "no signature"; other device
+                #   errors (locked, blind signing disabled, ...) must reach the caller.
                 return None
 
         else:
             try:
                 signed_msg = self._client.sign_message(msg_to_sign.body)
 
-            except LedgerError:
+            except LedgerCancel:
+                # NOTE: Only a rejection on the device means "no signature"; other device
+                #   errors (locked, blind signing disabled, ...) must reach the caller.
                 return None
 
         v, r, s = signed_msg
@@ -187,12 +217,14 @@ class LedgerAccount(AccountAPI):
             "destination": _to_bytes(txn.receiver),
             "chain_id": txn.chain_id,
         }
-        if isinstance(txn, AccessListTransaction):
-            # NOTE: Checked first because it subclasses StaticFeeTransaction.
-            #   The Ledger Ethereum app only documents legacy, EIP-1559 and EIP-7702 support.
+        # NOTE: Check the numeric type: type 1 subclasses StaticFeeTransaction and types 3
+        #   and 4 subclass DynamicFeeTransaction, so isinstance() would sign them as type 0/2.
+        tx_type = _transaction_type(txn)
+        if tx_type not in SUPPORTED_TX_TYPES:
+            name = _TX_TYPE_NAMES.get(tx_type, "Unknown")
             raise LedgerSigningError(
-                "EIP-2930 (type 1) access-list transactions are not supported by the "
-                "Ledger Ethereum app. Use a dynamic-fee (type 2) transaction instead."
+                f"{name} (type {tx_type}) transactions are not supported by the Ledger "
+                "plugin. Use a legacy (type 0) or dynamic-fee (type 2) transaction instead."
             )
 
         if isinstance(txn, StaticFeeTransaction):
