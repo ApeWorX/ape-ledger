@@ -5,7 +5,7 @@ to load and create accounts, sign messages, and sign transactions.
 
 ## Dependencies
 
-- [python3](https://www.python.org/downloads) version 3.9 up to 3.12.
+- [python3](https://www.python.org/downloads) version 3.10 or greater.
 
 ## Installation
 
@@ -81,3 +81,13 @@ ape ledger delete <alias>
 
 Please see the [contributing guide](CONTRIBUTING.md) to learn more how to contribute to this project.
 Comments, questions, criticisms and pull requests are welcomed.
+
+### Testing with Speculos
+
+Device communication uses Ledger's [ledgercomm](https://github.com/LedgerHQ/ledgercomm) transport.
+To test against the [Speculos](https://github.com/LedgerHQ/speculos) emulator instead of a USB device,
+point the plugin at its APDU port:
+
+```bash
+export APE_LEDGER_SPECULOS=127.0.0.1:9999
+```
