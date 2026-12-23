@@ -33,7 +33,7 @@ def _seed_address(index: int) -> str:
 
 
 def _assert_signed_by(account, signed, approver):
-    assert approver.approved, "The device never showed an approval screen."
+    assert approver.approved, f"The device never showed an approval screen: {approver.seen}"
     assert signed is not None
     assert Account.recover_transaction(signed.serialize_transaction()) == account.address
 
@@ -86,7 +86,9 @@ def test_sign_message_eip712(ledger_account, typed_message):
 def test_sign_personal_message(ledger_account, approve_on_device, message):
     signature = ledger_account.sign_message(message)
 
-    assert approve_on_device.approved, "The device never showed an approval screen."
+    assert approve_on_device.approved, (
+        f"The device never showed an approval screen: {approve_on_device.seen}"
+    )
     assert signature is not None
     recovered = Account.recover_message(
         encode_defunct(text=message), vrs=(signature.v, signature.r, signature.s)
@@ -97,7 +99,9 @@ def test_sign_personal_message(ledger_account, approve_on_device, message):
 def test_reject_personal_message(reject_on_device):
     account = accounts.load("emulator-0")
     assert account.sign_message("please reject me") is None
-    assert reject_on_device.rejected, "The device never showed a rejection screen."
+    assert reject_on_device.rejected, (
+        f"The device never showed a rejection screen: {reject_on_device.seen}"
+    )
 
 
 @pytest.mark.parametrize(
