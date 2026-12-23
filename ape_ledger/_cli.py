@@ -132,19 +132,30 @@ def delete_all(cli_ctx, skip_confirmation):
 @click.option(
     "--elf",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="Ethereum app ELF for a Nano S Plus. Built and cached on first use when omitted.",
+    help="Ethereum app ELF for a Nano S Plus. Downloads the released app when omitted.",
+)
+@click.option(
+    "--build",
+    is_flag=True,
+    help="Build the Ethereum app from source instead of downloading the released app.",
 )
 @click.option("--port", default=9999, show_default=True, help="Port ape-ledger connects to.")
 @click.option("--api-port", default=5001, show_default=True, help="Port of the Speculos web UI.")
 @click.option("--seed", help="BIP39 mnemonic for the device. Defaults to the Speculos seed.")
-def start_emulator(cli_ctx, elf, port, api_port, seed):
+def start_emulator(cli_ctx, elf, build, port, api_port, seed):
     """Start a Speculos Ledger emulator running the Ethereum app"""
     from ape_ledger.client import SPECULOS_ENV_VAR
-    from ape_ledger.emulator import build_ethereum_app, start_emulator
+    from ape_ledger.emulator import build_ethereum_app, download_ethereum_app, start_emulator
 
-    if elf is None:
+    if elf is not None and build:
+        cli_ctx.abort("Use either `--elf` or `--build`, not both.")
+
+    folder = cli_ctx.config_manager.DATA_FOLDER / "ledger" / "speculos"
+    if elf is None and build:
         cli_ctx.logger.info("Building the Ethereum app, this takes a few minutes the first time.")
-        elf = build_ethereum_app(cli_ctx.config_manager.DATA_FOLDER / "ledger" / "speculos")
+        elf = build_ethereum_app(folder)
+    elif elf is None:
+        elf = download_ethereum_app(folder)
 
     start_emulator(elf, port, api_port, seed=seed)
     cli_ctx.logger.success(f"Ledger emulator running. Open http://127.0.0.1:{api_port} to see it.")

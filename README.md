@@ -88,7 +88,7 @@ Start the emulator:
 ape ledger start-emulator
 ```
 
-The first run builds the Ledger Ethereum app and caches it, which takes about a minute.
+The first run downloads Ledger's released Ethereum app for the Nano S Plus, checks its checksum, and caches it.
 It prints the line to point the plugin at the emulator:
 
 ```bash
@@ -104,7 +104,7 @@ ape ledger list
 Open http://127.0.0.1:5001 to see the device screen and press its buttons.
 Signing EIP-712 messages or transactions with calldata requires blind signing, which you enable under "App settings" on the device screen.
 
-Use `--seed` to start the emulator with your own mnemonic, `--elf` to load an app you built yourself, and `--port` / `--api-port` to change the ports.
+Use `--seed` to start the emulator with your own mnemonic, `--elf` to load an app you built yourself, `--build` to build the app from source instead of downloading it, and `--port` / `--api-port` to change the ports.
 Stop it with:
 
 ```bash
