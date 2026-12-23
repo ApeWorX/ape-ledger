@@ -112,15 +112,39 @@ def enable_blind_signing(press_button, press_until, navigate_home, eth_app):
 class DeviceDriver(threading.Thread):
     """Presses through review screens to approve (or reject) the pending request."""
 
-    def __init__(self, read_screen, press_button, reject: bool = False):
+    def __init__(self, read_screen, press_button, speculos_api_url: str, reject: bool = False):
         super().__init__(daemon=True)
+        self.speculos_api_url = speculos_api_url
         self.read_screen = read_screen
         self.press_button = press_button
         self.reject = reject
         self.stop_event = threading.Event()
-        self.approved = False
-        self.rejected = False
         self.log: list[str] = []
+        self.seen: set[str] = set()  # Screens shown since the driver started.
+
+    def clear_screens(self):
+        """Forget earlier screens, e.g. the approval that funded the account."""
+        requests.delete(f"{self.speculos_api_url}/events", timeout=5).raise_for_status()
+        self.seen.clear()
+
+    def record_screens(self):
+        """Remember every screen shown so far; polling can miss screens shown only briefly."""
+        response = requests.get(f"{self.speculos_api_url}/events", timeout=5)
+        response.raise_for_status()
+        self.seen.update(event["text"].strip().lower() for event in response.json()["events"])
+
+    @property
+    def approved(self) -> bool:
+        # The review ends on "Sign ..." / "Accept ...", and only an approval leads to "... signed".
+        self.record_screens()
+        return any(REJECT_LINE.match(screen) for screen in self.seen) is False and any(
+            screen.endswith("signed") for screen in self.seen
+        )
+
+    @property
+    def rejected(self) -> bool:
+        self.record_screens()
+        return any(screen.endswith("rejected") for screen in self.seen)
 
     def run(self):
         while not self.stop_event.is_set():
@@ -129,19 +153,16 @@ class DeviceDriver(threading.Thread):
                 if self.reject and any(REJECT_LINE.match(p.strip()) for p in screen.split("|")):
                     self.log.append(f"BOTH  <- {screen}")
                     self.press_button("both")
-                    self.rejected = True
                 elif screen.startswith(APPROVAL_SCREENS):
                     if self.reject:
                         self.press_button("right")
                     else:
                         self.log.append(f"BOTH  <- {screen}")
                         self.press_button("both")
-                        self.approved = True
                 elif screen.startswith("reject"):
                     if self.reject:
                         self.log.append(f"BOTH  <- {screen}")
                         self.press_button("both")
-                        self.rejected = True
                     else:
                         self.press_button("left")
                 elif not any(idle_screen in screen for idle_screen in IDLE_SCREENS):
@@ -156,8 +177,9 @@ class DeviceDriver(threading.Thread):
 
 
 @pytest.fixture
-def approve_on_device(read_screen, press_button):
-    approver = DeviceDriver(read_screen, press_button)
+def approve_on_device(read_screen, press_button, speculos_api_url):
+    approver = DeviceDriver(read_screen, press_button, speculos_api_url)
+    requests.delete(f"{speculos_api_url}/events", timeout=5).raise_for_status()
     approver.start()
     yield approver
     approver.stop_event.set()
@@ -165,8 +187,9 @@ def approve_on_device(read_screen, press_button):
 
 
 @pytest.fixture
-def reject_on_device(read_screen, press_button):
-    rejecter = DeviceDriver(read_screen, press_button, reject=True)
+def reject_on_device(read_screen, press_button, speculos_api_url):
+    rejecter = DeviceDriver(read_screen, press_button, speculos_api_url, reject=True)
+    requests.delete(f"{speculos_api_url}/events", timeout=5).raise_for_status()
     rejecter.start()
     yield rejecter
     rejecter.stop_event.set()
@@ -200,4 +223,5 @@ def dump_screen_on_failure(request, speculos_api_url):
 def ledger_account(approve_on_device):
     account = accounts.load("emulator-0")
     accounts.test_accounts[0].transfer(account, "1 ether")
+    approve_on_device.clear_screens()
     return account
