@@ -88,7 +88,7 @@ Start the emulator:
 ape ledger start-emulator
 ```
 
-The first run downloads Ledger's released Ethereum app for the Nano S Plus, checks its checksum, and caches it.
+The first run downloads Ledger's latest released Ethereum app for the Nano S Plus, checks it against the checksum published with the release, and caches it.
 It prints the line to point the plugin at the emulator:
 
 ```bash

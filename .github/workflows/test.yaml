@@ -75,7 +75,7 @@ jobs:
           run: uv run ape test -m "not fuzzing" -s --cov=ape_ledger -n auto
 
     # End-to-end tests against Speculos running the released Ledger Ethereum app.
-    # `ape ledger start-emulator` downloads the pinned app, verifies it and starts Speculos.
+    # `ape ledger start-emulator` downloads the latest released app, verifies it and starts Speculos.
     emulator:
         runs-on: ubuntu-latest
         timeout-minutes: 10
@@ -97,6 +97,8 @@ jobs:
           run: uv sync --group test
 
         - name: Start Ledger Emulator
+          env:
+              GITHUB_ACCESS_TOKEN: ${{ github.token }}
           run: uv run ape ledger start-emulator
 
         - name: Run Emulator Tests
