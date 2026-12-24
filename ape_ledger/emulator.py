@@ -9,11 +9,7 @@ from pathlib import Path
 from ape_ledger.exceptions import LedgerAccountException
 
 CONTAINER_NAME = "ape-ledger-emulator"
-# Pinned by digest (what "latest" pointed at on 2026-12-12); Speculos publishes no version tags.
-SPECULOS_IMAGE = (
-    "ghcr.io/ledgerhq/speculos"
-    "@sha256:56c7ec84c903147dac28e68706d3241218a3d9beb9562dd4a8c02947b2a24f47"
-)
+SPECULOS_IMAGE = "ghcr.io/ledgerhq/speculos:latest"
 APP_BUILDER_IMAGE = "ghcr.io/ledgerhq/ledger-app-builder/ledger-app-builder-lite:latest"
 ETHEREUM_APP_REPO = "https://github.com/LedgerHQ/app-ethereum.git"
 ETHEREUM_APP_VERSION = "1.24.0"
@@ -110,7 +106,7 @@ def start_emulator(elf: Path, apdu_port: int, api_port: int, seed: str | None = 
     stop_emulator()
     seed_args = ("--seed", seed) if seed else ()
     run_command(
-        "docker", "run", "-d", "--name", CONTAINER_NAME,
+        "docker", "run", "-d", "--pull", "always", "--name", CONTAINER_NAME,
         "-v", f"{elf.resolve().parent}:/speculos/apps",
         "-p", f"{apdu_port}:9999", "-p", f"{api_port}:5000",
         SPECULOS_IMAGE, "--model", "nanosp", f"/speculos/apps/{elf.name}",
