@@ -1,7 +1,9 @@
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import click
 from ape.cli.arguments import existing_alias_argument, non_existing_alias_argument
+from ape.cli.commands import ConnectedProviderCommand
 from ape.cli.options import ape_cli_context, network_option, skip_confirmation_option
 
 if TYPE_CHECKING:
@@ -125,24 +127,59 @@ def delete_all(cli_ctx, skip_confirmation):
         cli_ctx.logger.success(f"Account '{account.alias}' has been removed.")
 
 
-@cli.command(short_help="Sign a message with your Ledger device")
+@cli.command(short_help="Start a Ledger emulator in Docker")
+@ape_cli_context()
+@click.option(
+    "--elf",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Ethereum app ELF for a Nano S Plus. Downloads the released app when omitted.",
+)
+@click.option(
+    "--build",
+    is_flag=True,
+    help="Build the Ethereum app from source instead of downloading the released app.",
+)
+@click.option("--port", default=9999, show_default=True, help="Port ape-ledger connects to.")
+@click.option("--api-port", default=5001, show_default=True, help="Port of the Speculos web UI.")
+@click.option("--seed", help="BIP39 mnemonic for the device. Defaults to the Speculos seed.")
+def start_emulator(cli_ctx, elf, build, port, api_port, seed):
+    """Start a Speculos Ledger emulator running the Ethereum app"""
+    from ape_ledger.client import SPECULOS_ENV_VAR
+    from ape_ledger.emulator import build_ethereum_app, download_ethereum_app, start_emulator
+
+    if elf is not None and build:
+        cli_ctx.abort("Use either `--elf` or `--build`, not both.")
+
+    folder = cli_ctx.config_manager.DATA_FOLDER / "ledger" / "speculos"
+    if elf is None and build:
+        cli_ctx.logger.info("Building the Ethereum app, this takes a few minutes the first time.")
+        elf = build_ethereum_app(folder)
+    elif elf is None:
+        elf = download_ethereum_app(folder)
+
+    start_emulator(elf, port, api_port, seed=seed)
+    cli_ctx.logger.success(f"Ledger emulator running. Open http://127.0.0.1:{api_port} to see it.")
+    click.echo(f"export {SPECULOS_ENV_VAR}=127.0.0.1:{port}")
+
+
+@cli.command(short_help="Stop the Ledger emulator")
+@ape_cli_context()
+def stop_emulator(cli_ctx):
+    """Stop the Ledger emulator started by start-emulator"""
+    from ape_ledger.emulator import stop_emulator
+
+    stop_emulator()
+    cli_ctx.logger.success("Ledger emulator stopped.")
+
+
+@cli.command(cls=ConnectedProviderCommand, short_help="Sign a message with your Ledger device")
 @ape_cli_context()
 @click.argument("alias")
 @click.argument("message", default="Hello World!")
 @network_option()
-def sign_message(cli_ctx, alias, message, network):
+def sign_message(cli_ctx, alias, message):
     """Sign a message using a Ledger account"""
-
-    ctx = None
-    if network:
-        ctx = cli_ctx.network_manager.parse_network_choice(network)
-        ctx.__enter__()
-
-    try:
-        _sign_message(cli_ctx, alias, message)
-    finally:
-        if network and ctx and ctx._provider and ctx._provider.is_connected:
-            ctx.__exit__()
+    _sign_message(cli_ctx, alias, message)
 
 
 def _sign_message(cli_ctx, alias, message):

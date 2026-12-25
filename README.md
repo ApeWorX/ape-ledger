@@ -77,17 +77,50 @@ You can also remove accounts:
 ape ledger delete <alias>
 ```
 
-## Development
+## Testing with the Ledger emulator
 
-Please see the [contributing guide](CONTRIBUTING.md) to learn more how to contribute to this project.
-Comments, questions, criticisms and pull requests are welcomed.
+You can use [Speculos](https://github.com/LedgerHQ/speculos), Ledger's device emulator, in place of a physical device.
+All you need is [Docker](https://www.docker.com/).
 
-### Testing with Speculos
+Start the emulator:
 
-Device communication uses Ledger's [ledgercomm](https://github.com/LedgerHQ/ledgercomm) transport.
-To test against the [Speculos](https://github.com/LedgerHQ/speculos) emulator instead of a USB device,
-point the plugin at its APDU port:
+```bash
+ape ledger start-emulator
+```
+
+The first run downloads Ledger's latest released Ethereum app for the Nano S Plus, checks it against the checksum published with the release, and caches it.
+It prints the line to point the plugin at the emulator:
 
 ```bash
 export APE_LEDGER_SPECULOS=127.0.0.1:9999
 ```
+
+With `APE_LEDGER_SPECULOS` set, the plugin lists ten emulator accounts, `emulator-0` through `emulator-9`, so there is nothing to add:
+
+```bash
+ape ledger list
+```
+
+Open http://127.0.0.1:5001 to see the device screen and press its buttons.
+Signing EIP-712 messages or transactions with calldata requires blind signing, which you enable under "App settings" on the device screen.
+
+Use `--seed` to start the emulator with your own mnemonic, `--elf` to load an app you built yourself, `--build` to build the app from source instead of downloading it, and `--port` / `--api-port` to change the ports.
+Stop it with:
+
+```bash
+ape ledger stop-emulator
+```
+
+To run the emulator test suite, which approves every prompt and enables blind signing for you:
+
+```bash
+pytest tests/emulator -n 0
+```
+
+These tests skip when `APE_LEDGER_SPECULOS` is unset.
+Set `APE_LEDGER_SPECULOS_API` if the emulator web UI is not at `http://127.0.0.1:5001`.
+
+## Development
+
+Please see the [contributing guide](CONTRIBUTING.md) to learn more how to contribute to this project.
+Comments, questions, criticisms and pull requests are welcomed.

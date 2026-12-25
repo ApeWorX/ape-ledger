@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 from pathlib import Path
 from tempfile import mkdtemp
@@ -6,11 +7,32 @@ from tempfile import mkdtemp
 import ape
 import pytest
 from click.testing import CliRunner
+from eip712.messages import EIP712Domain, EIP712Message
 from eth_account.messages import encode_defunct
-from eth_pydantic_types import HexBytes
+from eth_pydantic_types import HexBytes, abi
+from pydantic import BaseModel
+
+from ape_ledger.client import SPECULOS_ENV_VAR
 
 TEST_ALIAS = "TestAlias"
 TEST_HD_PATH = "m/44'/60'/{x}'/0/0"
+
+
+class Person(BaseModel):
+    name: abi.string
+    wallet: abi.address
+
+
+class Mail(EIP712Message):
+    eip712_domain = EIP712Domain(
+        chainId=1,
+        name="Ether Mail",
+        verifyingContract="0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC",
+        version="1",
+    )
+
+    sender: Person
+    receiver: Person
 
 
 # NOTE: Ensure that we don't use local paths for these
@@ -132,3 +154,17 @@ def device_factory(mocker, mock_device):
         patch.return_value = mock_device
 
     return fn
+
+
+@pytest.fixture
+def emulator_address(mocker):
+    emulator_address = "127.0.0.1:9999"
+    mocker.patch.dict(os.environ, {SPECULOS_ENV_VAR: emulator_address})
+    return emulator_address
+
+
+@pytest.fixture(scope="session")
+def typed_message():
+    sender = Person(name="Alice", wallet="0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826")  # type: ignore
+    receiver = Person(name="Bob", wallet="0xB0B0b0b0b0b0B000000000000000000000000000")  # type: ignore
+    return Mail(sender=sender, receiver=receiver)  # type: ignore
